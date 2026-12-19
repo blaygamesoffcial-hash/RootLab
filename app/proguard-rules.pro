@@ -1,0 +1,4 @@
+-keepclasseswithmembernames class * { native <methods>; }
+-keep class com.rootlab.model.** { *; }
+-keep class com.rootlab.recon.ReconService { *; }
+-dontwarn org.json.**
