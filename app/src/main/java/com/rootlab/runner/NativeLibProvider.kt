@@ -28,4 +28,10 @@ class NativeLibProvider(private val context: Context) {
         }
         return if (f.canExecute()) f else null
     }
+
+    fun findReadable(name: String): File? {
+        val f = File(libDir, "lib$name.so")
+        return if (f.exists() && f.canRead()) f else null
+    }
+
 }
