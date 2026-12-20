@@ -83,12 +83,12 @@ class RuleEngine {
     }
 
     private fun parseKernel(s: String): List<Int>? {
-        val clean = s.substringBefore("-").substringBefore("+").trim()
-        val parts = clean.split(".").mapNotNull { it.toIntOrNull() }
-        if (parts.isEmpty()) return null
-        val full = parts.toMutableList()
-        while (full.size < 3) full.add(0)
-        return full.take(3)
+        val regex = Regex("""(\d+)\.(\d+)(?:\.(\d+))?""")
+        val match = regex.find(s) ?: return null
+        val major = match.groupValues[1].toIntOrNull() ?: return null
+        val minor = match.groupValues[2].toIntOrNull() ?: return null
+        val patch = match.groupValues.getOrNull(3)?.toIntOrNull() ?: 0
+        return listOf(major, minor, patch)
     }
 
     private fun compare(a: List<Int>, b: List<Int>): Int {
