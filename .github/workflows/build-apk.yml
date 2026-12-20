@@ -1,4 +1,4 @@
-name: Build RootLab APK (arm64 + armv7)
+name: Build RootLab APK (arm64 + armv7 + exploits)
 
 on:
   push:
@@ -15,71 +15,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup NDK r25b
-        id: setup-ndk
-        uses: nisargjhaveri/setup-ndk@v1
-        with:
-          ndk-version: r25b
-
-      - name: Build armv7 native binaries
-        env:
-          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          NDK=$ANDROID_NDK_HOME
-          TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
-          CC32=$TC/armv7a-linux-androideabi21-clang
-
-          mkdir -p app/src/main/jniLibs/armeabi-v7a
-
-          cat > /tmp/hello.c << 'CEOF'
-          #include <stdio.h>
-          #include <unistd.h>
-          #include <sys/utsname.h>
-          int main(void) {
-              printf("[hello] uid=%d euid=%d\n", getuid(), geteuid());
-              struct utsname u;
-              if (uname(&u) == 0) printf("[hello] uname: %s %s\n", u.sysname, u.release);
-              FILE *f = fopen("/data/local/tmp/rootlab_hello_marker", "w");
-              if (f) { fprintf(f, "uid=%d\n", getuid()); fclose(f); printf("[hello] marker written\n"); }
-              return 0;
-          }
-          CEOF
-
-          echo "=== hello armv7 ==="
-          $CC32 -O2 -o app/src/main/jniLibs/armeabi-v7a/libhello.so /tmp/hello.c -pie -fPIE
-          ls -la app/src/main/jniLibs/armeabi-v7a/libhello.so
-
-          echo "=== dirtycow armv7 ==="
-          git clone --depth 1 https://github.com/timwr/CVE-2016-5195.git /tmp/dcow
-          cd /tmp/dcow
-          $CC32 -O2 -o $GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdirtycow.so \
-            dcow.c dirtycow.c -pthread -pie -fPIE
-          ls -la $GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdirtycow.so
-
-          echo "=== All jniLibs ==="
-          find $GITHUB_WORKSPACE/app/src/main/jniLibs -type f -name "*.so" -exec ls -la {} \;
-
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK (use preinstalled)
+      - name: Setup Android SDK and NDK
         run: |
           SDK=/usr/local/lib/android/sdk
           if [ ! -d "$SDK" ]; then
-            echo "ERROR: preinstalled SDK missing at $SDK"
+            echo "ERROR: SDK missing at $SDK"
             exit 1
           fi
           echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
-          echo "SDK: $SDK"
-          ls "$SDK"
 
-      - name: Install SDK 34 packages
-        run: |
-          SDK=$ANDROID_HOME
           CM=""
           for path in \
             "$SDK/cmdline-tools/latest/bin/sdkmanager" \
@@ -89,25 +40,35 @@ jobs:
             if [ -x "$path" ]; then CM="$path"; break; fi
           done
           if [ -z "$CM" ]; then
-            echo "ERROR: no sdkmanager found under $SDK"
+            echo "ERROR: sdkmanager not found"
             exit 1
           fi
-          echo "Using: $CM"
+          echo "sdkmanager: $CM"
+
           yes | "$CM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
-          for pkg in "platforms;android-34" "build-tools;34.0.0" "platform-tools"; do
+
+          for pkg in "platforms;android-34" "build-tools;34.0.0" "platform-tools" "ndk;25.1.8937393"; do
             echo "--- Installing $pkg ---"
-            "$CM" --sdk_root="$SDK" "$pkg" 2>&1 | tail -3 || true
+            "$CM" --sdk_root="$SDK" "$pkg" 2>&1 | tail -2 || true
           done
-          echo "=== platforms ==="
-          ls "$SDK/platforms/" 2>/dev/null || echo "none"
-          echo "=== build-tools ==="
-          ls "$SDK/build-tools/" 2>/dev/null || echo "none"
-          if [ -f "$SDK/platforms/android-34/android.jar" ]; then
-            echo "OK: android-34 installed"
-          else
-            echo "ERROR: android-34 NOT installed"
+
+          NDK_DIR="$SDK/ndk/25.1.8937393"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR=$(ls -d "$SDK"/ndk/* 2>/dev/null | head -n1)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "ERROR: no NDK available"
             exit 1
           fi
+          echo "NDK_DIR=$NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> $GITHUB_ENV
+          ls "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/" | grep -E "(aarch64|armv7a).*-clang$" | head -5
+
+      - name: Compile exploits (both ABIs)
+        run: |
+          chmod +x tools/workflow_compile_exploits.sh
+          bash tools/workflow_compile_exploits.sh
 
       - name: Create local.properties
         run: |
@@ -125,13 +86,13 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug -PuseNative=false --no-daemon --stacktrace
 
-      - name: Verify APK
+      - name: Verify APK contents
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           ls -la "$APK"
           echo "=== APK lib/ entries ==="
           unzip -l "$APK" | grep -E "lib/.*\.so" || echo "NO .so in APK"
-          echo "=== APK size ==="
+          echo "=== Size ==="
           du -h "$APK"
 
       - name: Upload APK artifact
@@ -147,9 +108,13 @@ jobs:
           tag_name: apk-latest
           name: "RootLab APK (latest)"
           body: |
-            Auto-built APK.
-            - arm64 binaries from repo
-            - armv7 binaries built on Actions
+            Auto-built APK with arm64 + armv7 binaries.
+
+            Exploits bundled (if compiled successfully):
+            - hello (test binary)
+            - dirty_cow (CVE-2016-5195)
+            - towelroot (CVE-2014-3153)
+            - cve_2017_1000112 (may be skipped — x86-only PoC)
           files: app/build/outputs/apk/debug/*.apk
           prerelease: true
         env:
