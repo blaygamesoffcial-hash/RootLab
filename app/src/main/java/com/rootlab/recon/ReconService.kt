@@ -65,7 +65,7 @@ class ReconService(private val context: Context) {
         try {
             val p = ProcessBuilder("uname", "-r").redirectErrorStream(true).start()
             val out = p.inputStream.bufferedReader().readText().trim()
-            p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            p.waitFor()
             if (out.isNotEmpty()) return out
         } catch (t: Throwable) { }
         return "unknown"

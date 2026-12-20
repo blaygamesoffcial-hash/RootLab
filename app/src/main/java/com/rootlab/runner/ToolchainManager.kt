@@ -6,7 +6,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.TimeUnit
 
 class ToolchainManager(
     private val context: Context,
@@ -46,7 +45,7 @@ class ToolchainManager(
             }
             if (tccFile.exists()) tccFile.delete()
             tmp.renameTo(tccFile)
-            ProcessBuilder("chmod", "0755", tccFile.absolutePath).start().waitFor(2, TimeUnit.SECONDS)
+            ProcessBuilder("chmod", "0755", tccFile.absolutePath).start().waitFor()
             log("[+] tcc ready (${tccFile.length()} bytes)")
             tccFile
         } catch (t: Throwable) {
